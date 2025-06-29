@@ -65,9 +65,14 @@ export const useTradingData = () => {
   const [marketDataCache, setMarketDataCache] = useState<Map<string, MarketDataPoint>>(new Map());
   const [apiStatus, setApiStatus] = useState<{ status: 'ok' | 'error' | 'checking'; message: string }>({
     status: 'checking',
-    message: 'Checking API connection...'
+    message: 'Connecting to Twelve Data...'
   });
-  const [dataProvider, setDataProvider] = useState<'alpha-vantage' | 'twelve-data' | 'demo'>('demo');
+  const [dataProvider, setDataProvider] = useState<'alpha-vantage' | 'twelve-data' | 'demo'>('twelve-data');
+
+  // Initialize with Twelve Data as default provider
+  useEffect(() => {
+    marketDataService.setProvider('twelve-data');
+  }, []);
 
   // Check API status on mount and when provider changes
   useEffect(() => {
