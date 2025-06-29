@@ -13,6 +13,23 @@ const CRYPTO_MAJORS = ['BTCUSD', 'ETHUSD', 'LTCUSD', 'XRPUSD', 'ADAUSD', 'DOTUSD
 
 const TIMEFRAMES = ['M5', 'M15', 'M30', 'H1', 'H4', 'H8'];
 
+// Scanning configuration for Twelve Data
+const TWELVE_DATA_DAILY_SCANS = 150;
+const SCAN_STORAGE_KEY = 'trading_scan_data';
+const SIGNALS_STORAGE_KEY = 'trading_signals_data';
+
+interface ScanTracker {
+  count: number;
+  date: string;
+  resetTime: number;
+  lastScanTime: number;
+}
+
+interface StoredSignal extends TradeSignal {
+  scanId: string;
+  expiresAt: Date;
+}
+
 // Fallback to mock data for symbols not supported by APIs
 const getBasePrice = (symbol: string): number => {
   if (symbol.startsWith('XAU')) return 2000 + (Math.random() - 0.5) * 200;
@@ -61,7 +78,7 @@ export const useTradingData = () => {
   const [tradingPairs, setTradingPairs] = useState<TradingPair[]>([]);
   const [activeSignals, setActiveSignals] = useState<TradeSignal[]>([]);
   const [alerts, setAlerts] = useState<Alert[]>([]);
-  const [isScanning, setIsScanning] = useState(true);
+  const [isScanning, setIsScanning] = useState(false);
   const [marketDataCache, setMarketDataCache] = useState<Map<string, MarketDataPoint>>(new Map());
   const [apiStatus, setApiStatus] = useState<{ status: 'ok' | 'error' | 'checking'; message: string }>({
     status: 'checking',
@@ -74,6 +91,126 @@ export const useTradingData = () => {
     resetTime: number;
     canRequest: boolean;
   } | null>(null);
+  const [scanTracker, setScanTracker] = useState<ScanTracker | null>(null);
+  const [nextScanTime, setNextScanTime] = useState<Date | null>(null);
+
+  // Initialize scan tracking
+  useEffect(() => {
+    const initializeScanTracker = () => {
+      const today = new Date().toDateString();
+      const stored = localStorage.getItem(SCAN_STORAGE_KEY);
+      
+      let tracker: ScanTracker;
+      
+      if (stored) {
+        try {
+          const parsed: ScanTracker = JSON.parse(stored);
+          
+          // Reset if it's a new day
+          if (parsed.date !== today) {
+            tracker = {
+              count: 0,
+              date: today,
+              resetTime: getNextResetTime(),
+              lastScanTime: 0
+            };
+          } else {
+            tracker = parsed;
+          }
+        } catch (error) {
+          console.warn('Failed to parse stored scan tracker, resetting:', error);
+          tracker = {
+            count: 0,
+            date: today,
+            resetTime: getNextResetTime(),
+            lastScanTime: 0
+          };
+        }
+      } else {
+        tracker = {
+          count: 0,
+          date: today,
+          resetTime: getNextResetTime(),
+          lastScanTime: 0
+        };
+      }
+      
+      setScanTracker(tracker);
+      saveScanTracker(tracker);
+      
+      // Calculate next scan time
+      if (tracker.count < TWELVE_DATA_DAILY_SCANS) {
+        const scanInterval = (24 * 60 * 60 * 1000) / TWELVE_DATA_DAILY_SCANS; // Distribute scans evenly over 24 hours
+        const nextScan = new Date(tracker.lastScanTime + scanInterval);
+        setNextScanTime(nextScan);
+      }
+    };
+
+    initializeScanTracker();
+  }, []);
+
+  const getNextResetTime = (): number => {
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    tomorrow.setHours(0, 0, 0, 0);
+    return tomorrow.getTime();
+  };
+
+  const saveScanTracker = (tracker: ScanTracker) => {
+    try {
+      localStorage.setItem(SCAN_STORAGE_KEY, JSON.stringify(tracker));
+    } catch (error) {
+      console.warn('Failed to save scan tracker:', error);
+    }
+  };
+
+  const canPerformScan = (): boolean => {
+    if (!scanTracker) return false;
+    if (dataProvider !== 'twelve-data') return true; // No limits for other providers
+    
+    const today = new Date().toDateString();
+    
+    // Reset if it's a new day
+    if (scanTracker.date !== today) {
+      return true;
+    }
+    
+    return scanTracker.count < TWELVE_DATA_DAILY_SCANS;
+  };
+
+  const getTimeUntilNextScan = (): number => {
+    if (!scanTracker || !nextScanTime) return 0;
+    return Math.max(0, nextScanTime.getTime() - Date.now());
+  };
+
+  const loadStoredSignals = (): StoredSignal[] => {
+    try {
+      const stored = localStorage.getItem(SIGNALS_STORAGE_KEY);
+      if (stored) {
+        const signals: StoredSignal[] = JSON.parse(stored);
+        // Filter out expired signals
+        const validSignals = signals.filter(signal => new Date(signal.expiresAt) > new Date());
+        
+        // Save back only valid signals
+        if (validSignals.length !== signals.length) {
+          saveStoredSignals(validSignals);
+        }
+        
+        return validSignals;
+      }
+    } catch (error) {
+      console.warn('Failed to load stored signals:', error);
+    }
+    return [];
+  };
+
+  const saveStoredSignals = (signals: StoredSignal[]) => {
+    try {
+      localStorage.setItem(SIGNALS_STORAGE_KEY, JSON.stringify(signals));
+    } catch (error) {
+      console.warn('Failed to save signals:', error);
+    }
+  };
 
   // Initialize with Twelve Data as default provider
   useEffect(() => {
@@ -90,6 +227,37 @@ export const useTradingData = () => {
     updateTwelveDataStatus();
     const interval = setInterval(updateTwelveDataStatus, 30000); // Update every 30 seconds
     return () => clearInterval(interval);
+  }, []);
+
+  // Load stored signals on mount
+  useEffect(() => {
+    const storedSignals = loadStoredSignals();
+    if (storedSignals.length > 0) {
+      setActiveSignals(storedSignals.map(s => ({
+        symbol: s.symbol,
+        direction: s.direction,
+        entry: s.entry,
+        stopLoss: s.stopLoss,
+        takeProfit1: s.takeProfit1,
+        takeProfit2: s.takeProfit2,
+        takeProfit3: s.takeProfit3,
+        riskRewardRatio: s.riskRewardRatio,
+        lotSize: s.lotSize,
+        timestamp: new Date(s.timestamp),
+        confluenceScore: s.confluenceScore,
+        signalQuality: s.signalQuality,
+        analysisBoard: s.analysisBoard,
+      })));
+      
+      setAlerts(prev => [{
+        id: Math.random().toString(36),
+        type: 'consensus',
+        symbol: 'SYSTEM',
+        message: `Loaded ${storedSignals.length} stored signals from previous scans`,
+        timestamp: new Date(),
+        read: false,
+      }, ...prev].slice(0, 50));
+    }
   }, []);
 
   // Check API status on mount and when provider changes
@@ -135,7 +303,7 @@ export const useTradingData = () => {
   const getMarketData = useCallback(async (symbol: string): Promise<MarketDataPoint> => {
     // Check cache first
     const cached = marketDataCache.get(symbol);
-    if (cached && Date.now() - cached.timestamp.getTime() < 60000) { // 1 minute cache
+    if (cached && Date.now() - cached.timestamp.getTime() < 300000) { // 5 minute cache for stored data
       return cached;
     }
 
@@ -492,9 +660,30 @@ export const useTradingData = () => {
   }, [settings.accountBalance, settings.riskPercent, settings.confluenceThreshold]);
 
   const updateTradingData = useCallback(async () => {
+    if (!canPerformScan()) {
+      console.log('Scan limit reached for today, using stored data');
+      return;
+    }
+
     setIsScanning(true);
     
     try {
+      // Update scan tracker
+      if (scanTracker && dataProvider === 'twelve-data') {
+        const now = Date.now();
+        const updatedTracker = {
+          ...scanTracker,
+          count: scanTracker.count + 1,
+          lastScanTime: now
+        };
+        setScanTracker(updatedTracker);
+        saveScanTracker(updatedTracker);
+        
+        // Calculate next scan time
+        const scanInterval = (24 * 60 * 60 * 1000) / TWELVE_DATA_DAILY_SCANS;
+        setNextScanTime(new Date(now + scanInterval));
+      }
+
       // Check if we can make requests (for Twelve Data)
       if (dataProvider === 'twelve-data') {
         const tdStatus = marketDataService.getTwelveDataRequestStatus();
@@ -553,6 +742,9 @@ export const useTradingData = () => {
 
       // Generate new signals
       const newSignals: TradeSignal[] = [];
+      const scanId = Math.random().toString(36);
+      const signalExpiryTime = new Date(Date.now() + (24 * 60 * 60 * 1000)); // 24 hours
+      
       newPairs.forEach(pair => {
         const signal = generateTradeSignal(pair);
         if (signal) {
@@ -560,47 +752,109 @@ export const useTradingData = () => {
         }
       });
 
-      setActiveSignals(newSignals);
+      // Merge with existing stored signals
+      const existingStoredSignals = loadStoredSignals();
+      const newStoredSignals: StoredSignal[] = [
+        ...existingStoredSignals,
+        ...newSignals.map(signal => ({
+          ...signal,
+          scanId,
+          expiresAt: signalExpiryTime
+        }))
+      ];
 
-      // Generate confluence alerts
-      if (settings.alertsEnabled) {
+      // Keep only the most recent 100 signals to prevent storage bloat
+      const trimmedSignals = newStoredSignals
+        .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
+        .slice(0, 100);
+
+      saveStoredSignals(trimmedSignals);
+      setActiveSignals(trimmedSignals.map(s => ({
+        symbol: s.symbol,
+        direction: s.direction,
+        entry: s.entry,
+        stopLoss: s.stopLoss,
+        takeProfit1: s.takeProfit1,
+        takeProfit2: s.takeProfit2,
+        takeProfit3: s.takeProfit3,
+        riskRewardRatio: s.riskRewardRatio,
+        lotSize: s.lotSize,
+        timestamp: new Date(s.timestamp),
+        confluenceScore: s.confluenceScore,
+        signalQuality: s.signalQuality,
+        analysisBoard: s.analysisBoard,
+      })));
+
+      // Generate confluence alerts for new signals only
+      if (settings.alertsEnabled && newSignals.length > 0) {
         const newAlerts: Alert[] = [];
-        newPairs.forEach(pair => {
-          const avgConfluence = pair.trends.reduce((sum, t) => sum + t.confluenceScore, 0) / pair.trends.length;
+        newSignals.forEach(signal => {
+          const dataSourceName = dataProvider === 'demo' ? 'Demo' : 
+                                dataProvider === 'twelve-data' ? 'Twelve Data' : 'Alpha Vantage';
           
-          if (avgConfluence >= settings.confluenceThreshold && pair.consensus !== 'neutral') {
-            const dataSourceName = dataProvider === 'demo' ? 'Demo' : 
-                                  dataProvider === 'twelve-data' ? 'Twelve Data' : 'Alpha Vantage';
-            
-            newAlerts.push({
-              id: Math.random().toString(36),
-              type: 'confluence',
-              symbol: pair.symbol,
-              message: `High confluence ${pair.consensus.toUpperCase()} signal detected (${(avgConfluence * 100).toFixed(0)}%) - ${dataSourceName} data`,
-              timestamp: new Date(),
-              read: false,
-              confluenceScore: avgConfluence,
-            });
-          }
+          newAlerts.push({
+            id: Math.random().toString(36),
+            type: 'confluence',
+            symbol: signal.symbol,
+            message: `NEW ${signal.signalQuality.toUpperCase()} quality ${signal.direction.toUpperCase()} signal (${(signal.confluenceScore * 100).toFixed(0)}% confluence) - ${dataSourceName} data`,
+            timestamp: new Date(),
+            read: false,
+            confluenceScore: signal.confluenceScore,
+          });
         });
         
         if (newAlerts.length > 0) {
           setAlerts(prev => [...newAlerts, ...prev].slice(0, 50));
         }
       }
+
+      // Add scan completion alert
+      if (dataProvider === 'twelve-data' && scanTracker) {
+        const remaining = TWELVE_DATA_DAILY_SCANS - (scanTracker.count + 1);
+        setAlerts(prev => [{
+          id: Math.random().toString(36),
+          type: 'consensus',
+          symbol: 'SYSTEM',
+          message: `Scan completed. ${newSignals.length} new signals found. ${remaining} scans remaining today.`,
+          timestamp: new Date(),
+          read: false,
+        }, ...prev].slice(0, 50));
+      }
+
     } catch (error) {
       console.error('Error updating trading data:', error);
       setApiStatus({ status: 'error', message: 'Failed to update market data' });
     } finally {
       setIsScanning(false);
     }
-  }, [settings, getMarketData, generateTimeframeTrend, calculateConsensus, analyzeEMACrossBoard, analyzeEMAStackBoard, generateTradeSignal, dataProvider]);
+  }, [settings, getMarketData, generateTimeframeTrend, calculateConsensus, analyzeEMACrossBoard, analyzeEMAStackBoard, generateTradeSignal, dataProvider, scanTracker, canPerformScan]);
 
+  // Scheduled scanning based on limits
   useEffect(() => {
-    updateTradingData();
-    const interval = setInterval(updateTradingData, 30000); // Update every 30 seconds
-    return () => clearInterval(interval);
-  }, [updateTradingData]);
+    if (dataProvider !== 'twelve-data') {
+      // For other providers, scan every 30 seconds
+      const interval = setInterval(updateTradingData, 30000);
+      return () => clearInterval(interval);
+    } else {
+      // For Twelve Data, use controlled scanning
+      const checkScanTime = () => {
+        const timeUntilNext = getTimeUntilNextScan();
+        if (timeUntilNext <= 0 && canPerformScan()) {
+          updateTradingData();
+        }
+      };
+
+      // Check every minute if it's time to scan
+      const interval = setInterval(checkScanTime, 60000);
+      
+      // Initial scan if possible
+      if (canPerformScan()) {
+        updateTradingData();
+      }
+
+      return () => clearInterval(interval);
+    }
+  }, [updateTradingData, dataProvider, nextScanTime]);
 
   const markAlertAsRead = useCallback((alertId: string) => {
     setAlerts(prev => prev.map(alert => 
@@ -611,6 +865,33 @@ export const useTradingData = () => {
   const clearAlerts = useCallback(() => {
     setAlerts([]);
   }, []);
+
+  const getScanStatus = () => {
+    if (dataProvider !== 'twelve-data') {
+      return {
+        scansRemaining: 'Unlimited',
+        nextScanIn: 'Every 30 seconds',
+        totalScansToday: 'Unlimited'
+      };
+    }
+
+    if (!scanTracker) {
+      return {
+        scansRemaining: TWELVE_DATA_DAILY_SCANS,
+        nextScanIn: 'Ready',
+        totalScansToday: 0
+      };
+    }
+
+    const remaining = TWELVE_DATA_DAILY_SCANS - scanTracker.count;
+    const timeUntilNext = getTimeUntilNextScan();
+    
+    return {
+      scansRemaining: remaining,
+      nextScanIn: timeUntilNext > 0 ? `${Math.ceil(timeUntilNext / 60000)} minutes` : 'Ready',
+      totalScansToday: scanTracker.count
+    };
+  };
 
   return {
     settings,
@@ -626,6 +907,7 @@ export const useTradingData = () => {
     dataProvider,
     onProviderChange: handleProviderChange,
     twelveDataStatus,
+    scanStatus: getScanStatus(),
     symbolCategories: {
       'Forex Majors': FOREX_MAJORS,
       'Forex Minors': FOREX_MINORS,

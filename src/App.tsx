@@ -7,7 +7,7 @@ import { AlertsPanel } from './components/AlertsPanel';
 import { ScannerStatus } from './components/ScannerStatus';
 import { ApiStatusIndicator } from './components/ApiStatusIndicator';
 import { TradeSignal } from './types/trading';
-import { BarChart3, Settings, Bell, TrendingUp, Activity, Filter, Target, Layers, Database } from 'lucide-react';
+import { BarChart3, Settings, Bell, TrendingUp, Activity, Filter, Target, Layers, Database, Clock } from 'lucide-react';
 
 function App() {
   const {
@@ -24,6 +24,7 @@ function App() {
     dataProvider,
     onProviderChange,
     twelveDataStatus,
+    scanStatus,
   } = useTradingData();
 
   const [activeTab, setActiveTab] = useState<'scanner' | 'signals' | 'settings' | 'alerts'>('scanner');
@@ -78,7 +79,7 @@ function App() {
             </div>
             <div>
               <h1 className="text-2xl font-bold text-white">MT5 Advanced Multi-Indicator Scanner</h1>
-              <p className="text-sm text-gray-400">EMA Cross + HTF Bias + RSI Filter • Multiple EMA Stack Analysis • Live Market Data</p>
+              <p className="text-sm text-gray-400">EMA Cross + HTF Bias + RSI Filter • Multiple EMA Stack Analysis • Optimized API Usage</p>
             </div>
           </div>
           
@@ -110,12 +111,28 @@ function App() {
                 </div>
               </div>
             )}
+
+            {/* Scan Status Indicator */}
+            {dataProvider === 'twelve-data' && scanStatus && (
+              <div className="flex items-center space-x-2 bg-gray-700 rounded-lg p-2">
+                <Clock className="w-4 h-4 text-purple-400" />
+                <div className="text-xs">
+                  <div className={`font-medium ${
+                    typeof scanStatus.scansRemaining === 'number' && scanStatus.scansRemaining < 20 ? 'text-red-400' :
+                    typeof scanStatus.scansRemaining === 'number' && scanStatus.scansRemaining < 50 ? 'text-yellow-400' : 'text-green-400'
+                  }`}>
+                    {scanStatus.scansRemaining}
+                  </div>
+                  <div className="text-gray-400">Scans Left</div>
+                </div>
+              </div>
+            )}
             
             <ApiStatusIndicator status={apiStatus} />
             <div className="flex items-center space-x-2 bg-gray-700 rounded-lg p-2">
               <Activity className={`w-4 h-4 ${isScanning ? 'text-green-400 animate-pulse' : 'text-red-400'}`} />
               <span className="text-sm font-medium">
-                {isScanning ? 'Scanning' : 'Stopped'}
+                {isScanning ? 'Scanning' : 'Standby'}
               </span>
             </div>
             <div className="text-right">
@@ -123,8 +140,8 @@ function App() {
               <p className="text-lg font-bold text-blue-400">{tradingPairs.length}</p>
             </div>
             <div className="text-right">
-              <p className="text-sm text-gray-400">High Quality Signals</p>
-              <p className="text-lg font-bold text-green-400">{highQualitySignals}</p>
+              <p className="text-sm text-gray-400">Stored Signals</p>
+              <p className="text-lg font-bold text-green-400">{activeSignals.length}</p>
             </div>
           </div>
         </div>
@@ -136,7 +153,7 @@ function App() {
           <div className="flex space-x-8">
             {[
               { id: 'scanner', label: 'Multi-Indicator Scanner', icon: TrendingUp },
-              { id: 'signals', label: 'Confluence Signals', icon: Activity },
+              { id: 'signals', label: 'Stored Signals', icon: Activity },
               { id: 'settings', label: 'Advanced Settings', icon: Settings },
               { id: 'alerts', label: 'Alerts', icon: Bell },
             ].map(({ id, label, icon: Icon }) => (
@@ -230,6 +247,8 @@ function App() {
                 lastUpdate={new Date()}
                 activeSymbols={tradingPairs.length}
                 activeSignals={activeSignals.length}
+                scanStatus={scanStatus}
+                dataProvider={dataProvider}
               />
               {selectedPair && (
                 <div className="bg-gray-800 rounded-lg p-4">
@@ -349,7 +368,7 @@ function App() {
         {activeTab === 'signals' && (
           <div>
             <div className="flex items-center justify-between mb-6">
-              <h2 className="text-xl font-bold">High-Confluence Trading Signals</h2>
+              <h2 className="text-xl font-bold">Stored Trading Signals</h2>
               <div className="flex items-center space-x-4 text-sm">
                 <div className="flex items-center">
                   <div className="w-3 h-3 bg-green-500 rounded-full mr-2"></div>
@@ -371,6 +390,20 @@ function App() {
                 </div>
               </div>
             </div>
+            
+            {dataProvider === 'twelve-data' && (
+              <div className="mb-4 p-3 bg-blue-500/10 border border-blue-500/20 rounded-lg">
+                <div className="flex items-center text-blue-400 mb-1">
+                  <Clock className="w-4 h-4 mr-2" />
+                  <span className="font-medium">Optimized Scanning Mode</span>
+                </div>
+                <p className="text-sm text-gray-300">
+                  Signals are preserved between scans to maximize API efficiency. 
+                  New signals are added during scheduled scans while maintaining signal history.
+                </p>
+              </div>
+            )}
+            
             <SignalPanel 
               signals={activeSignals} 
               onExecuteTrade={handleExecuteTrade}
