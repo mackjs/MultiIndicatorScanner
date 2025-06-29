@@ -68,10 +68,28 @@ export const useTradingData = () => {
     message: 'Connecting to Twelve Data...'
   });
   const [dataProvider, setDataProvider] = useState<'alpha-vantage' | 'twelve-data' | 'demo'>('twelve-data');
+  const [twelveDataStatus, setTwelveDataStatus] = useState<{
+    remaining: number;
+    total: number;
+    resetTime: number;
+    canRequest: boolean;
+  } | null>(null);
 
   // Initialize with Twelve Data as default provider
   useEffect(() => {
     marketDataService.setProvider('twelve-data');
+  }, []);
+
+  // Update Twelve Data status periodically
+  useEffect(() => {
+    const updateTwelveDataStatus = () => {
+      const status = marketDataService.getTwelveDataRequestStatus();
+      setTwelveDataStatus(status);
+    };
+
+    updateTwelveDataStatus();
+    const interval = setInterval(updateTwelveDataStatus, 30000); // Update every 30 seconds
+    return () => clearInterval(interval);
   }, []);
 
   // Check API status on mount and when provider changes
@@ -80,6 +98,12 @@ export const useTradingData = () => {
       setApiStatus({ status: 'checking', message: 'Connecting to data provider...' });
       const status = await marketDataService.checkApiStatus();
       setApiStatus(status);
+      
+      // Update Twelve Data status after API check
+      if (dataProvider === 'twelve-data') {
+        const tdStatus = marketDataService.getTwelveDataRequestStatus();
+        setTwelveDataStatus(tdStatus);
+      }
     };
     checkApi();
   }, [dataProvider]);
@@ -471,6 +495,26 @@ export const useTradingData = () => {
     setIsScanning(true);
     
     try {
+      // Check if we can make requests (for Twelve Data)
+      if (dataProvider === 'twelve-data') {
+        const tdStatus = marketDataService.getTwelveDataRequestStatus();
+        if (tdStatus && !tdStatus.canRequest) {
+          // Auto-switch to demo mode if limit reached
+          console.log('Twelve Data limit reached, switching to demo mode');
+          setDataProvider('demo');
+          marketDataService.setProvider('demo');
+          
+          setAlerts(prev => [{
+            id: Math.random().toString(36),
+            type: 'consensus',
+            symbol: 'SYSTEM',
+            message: 'Twelve Data daily limit reached. Auto-switched to Demo Mode.',
+            timestamp: new Date(),
+            read: false,
+          }, ...prev].slice(0, 50));
+        }
+      }
+
       // Get market data for all symbols
       const marketDataPromises = settings.symbols.map(symbol => getMarketData(symbol));
       const marketDataResults = await Promise.all(marketDataPromises);
@@ -581,6 +625,7 @@ export const useTradingData = () => {
     apiStatus,
     dataProvider,
     onProviderChange: handleProviderChange,
+    twelveDataStatus,
     symbolCategories: {
       'Forex Majors': FOREX_MAJORS,
       'Forex Minors': FOREX_MINORS,

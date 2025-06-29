@@ -51,22 +51,143 @@ interface TwelveDataTimeSeriesResponse {
   status: string;
 }
 
+interface RequestTracker {
+  count: number;
+  date: string;
+  resetTime: number;
+}
+
 class TwelveDataService {
   private apiKey: string;
   private baseUrl = 'https://api.twelvedata.com';
   private cache = new Map<string, { data: any; timestamp: number }>();
-  private cacheTimeout = 60000; // 1 minute cache
-  private rateLimitDelay = 1000; // 1 second between requests (800 requests per minute limit)
+  private cacheTimeout = 300000; // 5 minute cache (increased from 1 minute)
+  private rateLimitDelay = 1000; // 1 second between requests
   private lastRequestTime = 0;
+  
+  // Daily request limiting
+  private readonly DAILY_LIMIT = 799;
+  private requestTracker: RequestTracker;
+  private readonly STORAGE_KEY = 'twelve_data_requests';
 
   constructor() {
     this.apiKey = import.meta.env.VITE_TWELVE_DATA_API_KEY || 'demo';
     if (this.apiKey === 'demo') {
       console.warn('Using demo API key for Twelve Data. Please set VITE_TWELVE_DATA_API_KEY for production use.');
     }
+    
+    // Initialize request tracking
+    this.initializeRequestTracker();
   }
 
-  private async rateLimitedFetch(url: string): Promise<Response> {
+  private initializeRequestTracker(): void {
+    const today = new Date().toDateString();
+    const stored = localStorage.getItem(this.STORAGE_KEY);
+    
+    if (stored) {
+      try {
+        const parsed: RequestTracker = JSON.parse(stored);
+        
+        // Reset if it's a new day
+        if (parsed.date !== today) {
+          this.requestTracker = {
+            count: 0,
+            date: today,
+            resetTime: this.getNextResetTime()
+          };
+        } else {
+          this.requestTracker = parsed;
+        }
+      } catch (error) {
+        console.warn('Failed to parse stored request tracker, resetting:', error);
+        this.requestTracker = {
+          count: 0,
+          date: today,
+          resetTime: this.getNextResetTime()
+        };
+      }
+    } else {
+      this.requestTracker = {
+        count: 0,
+        date: today,
+        resetTime: this.getNextResetTime()
+      };
+    }
+    
+    this.saveRequestTracker();
+  }
+
+  private getNextResetTime(): number {
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    tomorrow.setHours(0, 0, 0, 0);
+    return tomorrow.getTime();
+  }
+
+  private saveRequestTracker(): void {
+    try {
+      localStorage.setItem(this.STORAGE_KEY, JSON.stringify(this.requestTracker));
+    } catch (error) {
+      console.warn('Failed to save request tracker:', error);
+    }
+  }
+
+  private incrementRequestCount(): void {
+    const today = new Date().toDateString();
+    
+    // Reset if it's a new day
+    if (this.requestTracker.date !== today) {
+      this.requestTracker = {
+        count: 1,
+        date: today,
+        resetTime: this.getNextResetTime()
+      };
+    } else {
+      this.requestTracker.count++;
+    }
+    
+    this.saveRequestTracker();
+  }
+
+  private canMakeRequest(): boolean {
+    const today = new Date().toDateString();
+    
+    // Reset if it's a new day
+    if (this.requestTracker.date !== today) {
+      this.requestTracker = {
+        count: 0,
+        date: today,
+        resetTime: this.getNextResetTime()
+      };
+      this.saveRequestTracker();
+      return true;
+    }
+    
+    return this.requestTracker.count < this.DAILY_LIMIT;
+  }
+
+  public getRequestStatus(): {
+    remaining: number;
+    total: number;
+    resetTime: number;
+    canRequest: boolean;
+  } {
+    return {
+      remaining: Math.max(0, this.DAILY_LIMIT - this.requestTracker.count),
+      total: this.DAILY_LIMIT,
+      resetTime: this.requestTracker.resetTime,
+      canRequest: this.canMakeRequest()
+    };
+  }
+
+  private async rateLimitedFetch(url: string): Promise<Response | null> {
+    // Check daily limit first
+    if (!this.canMakeRequest()) {
+      const resetTime = new Date(this.requestTracker.resetTime);
+      console.warn(`Twelve Data daily limit reached (${this.DAILY_LIMIT} requests). Resets at: ${resetTime.toLocaleString()}`);
+      throw new Error(`Daily API limit reached. Resets at ${resetTime.toLocaleTimeString()}`);
+    }
+
     const now = Date.now();
     const timeSinceLastRequest = now - this.lastRequestTime;
     
@@ -76,6 +197,10 @@ class TwelveDataService {
     }
     
     this.lastRequestTime = Date.now();
+    
+    // Increment request count before making the request
+    this.incrementRequestCount();
+    
     return fetch(url);
   }
 
@@ -140,6 +265,8 @@ class TwelveDataService {
       const url = `${this.baseUrl}/quote?symbol=${twelveDataSymbol}&apikey=${this.apiKey}`;
       
       const response = await this.rateLimitedFetch(url);
+      if (!response) return null;
+      
       const data: TwelveDataQuoteResponse = await response.json();
       
       if (data.close && !data.close.includes('API')) {
@@ -166,7 +293,7 @@ class TwelveDataService {
       return null;
     } catch (error) {
       console.error(`Error fetching Twelve Data quote for ${symbol}:`, error);
-      return null;
+      throw error; // Re-throw to allow fallback handling
     }
   }
 
@@ -180,6 +307,8 @@ class TwelveDataService {
       const url = `${this.baseUrl}/time_series?symbol=${twelveDataSymbol}&interval=${interval}&outputsize=100&apikey=${this.apiKey}`;
       
       const response = await this.rateLimitedFetch(url);
+      if (!response) return [];
+      
       const data: TwelveDataTimeSeriesResponse = await response.json();
       
       if (data.values && Array.isArray(data.values)) {
@@ -201,7 +330,7 @@ class TwelveDataService {
       return [];
     } catch (error) {
       console.error(`Error fetching Twelve Data time series for ${symbol}:`, error);
-      return [];
+      throw error; // Re-throw to allow fallback handling
     }
   }
 
@@ -283,13 +412,34 @@ class TwelveDataService {
   // Check API status
   async checkApiStatus(): Promise<{ status: 'ok' | 'error'; message: string }> {
     try {
+      const requestStatus = this.getRequestStatus();
+      
+      if (!requestStatus.canRequest) {
+        const resetTime = new Date(requestStatus.resetTime);
+        return { 
+          status: 'error', 
+          message: `Daily limit reached (${requestStatus.total}). Resets at ${resetTime.toLocaleTimeString()}` 
+        };
+      }
+
       const testQuote = await this.getQuote('EURUSD');
       if (testQuote) {
-        return { status: 'ok', message: 'Twelve Data API connected' };
+        return { 
+          status: 'ok', 
+          message: `Twelve Data connected (${requestStatus.remaining}/${requestStatus.total} requests remaining)` 
+        };
       } else {
         return { status: 'error', message: 'No data from Twelve Data API' };
       }
     } catch (error) {
+      const requestStatus = this.getRequestStatus();
+      if (error instanceof Error && error.message.includes('Daily API limit reached')) {
+        return { 
+          status: 'error', 
+          message: `Daily limit reached (${requestStatus.total}). Auto-switching to demo mode.` 
+        };
+      }
+      
       return { 
         status: 'error', 
         message: `Twelve Data API failed: ${error instanceof Error ? error.message : 'Unknown error'}` 

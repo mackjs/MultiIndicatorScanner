@@ -294,6 +294,7 @@ class MarketDataService {
   private twelveData: any;
   private currentProvider: 'alpha-vantage' | 'twelve-data' | 'demo' = 'demo';
   private demoMode = false;
+  private autoFallbackEnabled = true;
 
   constructor() {
     this.alphaVantage = new AlphaVantageService();
@@ -328,6 +329,23 @@ class MarketDataService {
 
   isDemoMode(): boolean {
     return this.demoMode;
+  }
+
+  setAutoFallback(enabled: boolean) {
+    this.autoFallbackEnabled = enabled;
+  }
+
+  // Get Twelve Data request status
+  getTwelveDataRequestStatus(): {
+    remaining: number;
+    total: number;
+    resetTime: number;
+    canRequest: boolean;
+  } | null {
+    if (this.twelveData && typeof this.twelveData.getRequestStatus === 'function') {
+      return this.twelveData.getRequestStatus();
+    }
+    return null;
   }
 
   private getBasePrice(symbol: string): number {
@@ -368,7 +386,21 @@ class MarketDataService {
       let result: MarketDataPoint | null = null;
 
       if (this.currentProvider === 'twelve-data' && this.twelveData) {
-        result = await this.twelveData.getQuote(symbol);
+        try {
+          result = await this.twelveData.getQuote(symbol);
+        } catch (error) {
+          console.warn(`Twelve Data failed for ${symbol}:`, error);
+          
+          // Auto-fallback to demo mode if daily limit reached
+          if (this.autoFallbackEnabled && error instanceof Error && 
+              error.message.includes('Daily API limit reached')) {
+            console.log('Auto-switching to demo mode due to daily limit');
+            this.setDemoMode(true);
+            return this.generateDemoData(symbol);
+          }
+          
+          throw error;
+        }
       } else if (this.currentProvider === 'alpha-vantage') {
         result = await this.alphaVantage.getQuote(symbol);
       }
@@ -421,7 +453,21 @@ class MarketDataService {
       const mappedInterval = intervalMap[interval] || '5min';
 
       if (this.currentProvider === 'twelve-data' && this.twelveData) {
-        result = await this.twelveData.getTimeSeriesData(symbol, mappedInterval);
+        try {
+          result = await this.twelveData.getTimeSeriesData(symbol, mappedInterval);
+        } catch (error) {
+          console.warn(`Twelve Data time series failed for ${symbol}:`, error);
+          
+          // Auto-fallback to demo mode if daily limit reached
+          if (this.autoFallbackEnabled && error instanceof Error && 
+              error.message.includes('Daily API limit reached')) {
+            console.log('Auto-switching to demo mode due to daily limit');
+            this.setDemoMode(true);
+            return this.getTimeSeriesData(symbol, interval); // Recursive call with demo mode
+          }
+          
+          throw error;
+        }
       } else if (this.currentProvider === 'alpha-vantage') {
         result = await this.alphaVantage.getTimeSeriesData(symbol, mappedInterval);
       }

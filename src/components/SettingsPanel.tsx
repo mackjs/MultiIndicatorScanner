@@ -11,6 +11,12 @@ interface SettingsPanelProps {
   dataProvider?: 'alpha-vantage' | 'twelve-data' | 'demo';
   onProviderChange?: (provider: 'alpha-vantage' | 'twelve-data' | 'demo') => void;
   apiStatus?: { status: 'ok' | 'error' | 'checking'; message: string };
+  twelveDataStatus?: {
+    remaining: number;
+    total: number;
+    resetTime: number;
+    canRequest: boolean;
+  } | null;
 }
 
 export const SettingsPanel: React.FC<SettingsPanelProps> = ({ 
@@ -20,7 +26,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   symbolCategories = {},
   dataProvider = 'demo',
   onProviderChange,
-  apiStatus = { status: 'checking', message: 'Checking...' }
+  apiStatus = { status: 'checking', message: 'Checking...' },
+  twelveDataStatus
 }) => {
   const [expandedCategories, setExpandedCategories] = React.useState<Record<string, boolean>>({
     'Forex Majors': true,
@@ -63,6 +70,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             currentProvider={dataProvider}
             onProviderChange={onProviderChange}
             apiStatus={apiStatus}
+            twelveDataStatus={twelveDataStatus}
           />
         )}
 

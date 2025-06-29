@@ -23,6 +23,7 @@ function App() {
     apiStatus,
     dataProvider,
     onProviderChange,
+    twelveDataStatus,
   } = useTradingData();
 
   const [activeTab, setActiveTab] = useState<'scanner' | 'signals' | 'settings' | 'alerts'>('scanner');
@@ -94,6 +95,22 @@ function App() {
                 </div>
               </div>
             </div>
+            
+            {/* Twelve Data Usage Indicator */}
+            {dataProvider === 'twelve-data' && twelveDataStatus && (
+              <div className="flex items-center space-x-2 bg-gray-700 rounded-lg p-2">
+                <div className="text-xs">
+                  <div className={`font-medium ${
+                    twelveDataStatus.remaining < 50 ? 'text-red-400' :
+                    twelveDataStatus.remaining < 200 ? 'text-yellow-400' : 'text-green-400'
+                  }`}>
+                    {twelveDataStatus.remaining}/{twelveDataStatus.total}
+                  </div>
+                  <div className="text-gray-400">API Requests</div>
+                </div>
+              </div>
+            )}
+            
             <ApiStatusIndicator status={apiStatus} />
             <div className="flex items-center space-x-2 bg-gray-700 rounded-lg p-2">
               <Activity className={`w-4 h-4 ${isScanning ? 'text-green-400 animate-pulse' : 'text-red-400'}`} />
@@ -371,6 +388,7 @@ function App() {
               dataProvider={dataProvider}
               onProviderChange={onProviderChange}
               apiStatus={apiStatus}
+              twelveDataStatus={twelveDataStatus}
             />
           </div>
         )}
