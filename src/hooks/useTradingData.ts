@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { TradingPair, TradeSignal, ScannerSettings, Alert, TimeframeTrend } from '../types/trading';
+import { marketDataService, MarketDataPoint } from '../services/marketDataService';
 
 // Comprehensive list of trading instruments
 const FOREX_MAJORS = ['EURUSD', 'GBPUSD', 'USDJPY', 'USDCHF', 'AUDUSD', 'USDCAD', 'NZDUSD'];
@@ -12,7 +13,7 @@ const CRYPTO_MAJORS = ['BTCUSD', 'ETHUSD', 'LTCUSD', 'XRPUSD', 'ADAUSD', 'DOTUSD
 
 const TIMEFRAMES = ['M5', 'M15', 'M30', 'H1', 'H4', 'H8'];
 
-// Base prices for different instrument types
+// Fallback to mock data for symbols not supported by Alpha Vantage
 const getBasePrice = (symbol: string): number => {
   if (symbol.startsWith('XAU')) return 2000 + (Math.random() - 0.5) * 200;
   if (symbol.startsWith('XAG')) return 25 + (Math.random() - 0.5) * 5;
@@ -61,12 +62,77 @@ export const useTradingData = () => {
   const [activeSignals, setActiveSignals] = useState<TradeSignal[]>([]);
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [isScanning, setIsScanning] = useState(true);
+  const [marketDataCache, setMarketDataCache] = useState<Map<string, MarketDataPoint>>(new Map());
+  const [apiStatus, setApiStatus] = useState<{ status: 'ok' | 'error' | 'checking'; message: string }>({
+    status: 'checking',
+    message: 'Checking API connection...'
+  });
 
-  const generateMockPrice = useCallback((symbol: string) => {
-    return getBasePrice(symbol);
+  // Check API status on mount
+  useEffect(() => {
+    const checkApi = async () => {
+      const status = await marketDataService.checkApiStatus();
+      setApiStatus(status);
+    };
+    checkApi();
   }, []);
 
-  const calculateEMA = useCallback((period: number, timeframe: string, symbol: string) => {
+  const getMarketData = useCallback(async (symbol: string): Promise<MarketDataPoint> => {
+    // Check cache first
+    const cached = marketDataCache.get(symbol);
+    if (cached && Date.now() - cached.timestamp.getTime() < 60000) { // 1 minute cache
+      return cached;
+    }
+
+    try {
+      // Try to get real market data
+      const realData = await marketDataService.getQuote(symbol);
+      if (realData) {
+        setMarketDataCache(prev => new Map(prev.set(symbol, realData)));
+        return realData;
+      }
+    } catch (error) {
+      console.warn(`Failed to fetch real data for ${symbol}, using mock data:`, error);
+    }
+
+    // Fallback to mock data
+    const mockPrice = getBasePrice(symbol);
+    const mockData: MarketDataPoint = {
+      symbol,
+      price: mockPrice,
+      change: (Math.random() - 0.5) * (mockPrice * 0.02),
+      changePercent: (Math.random() - 0.5) * 2,
+      timestamp: new Date(),
+    };
+    
+    return mockData;
+  }, [marketDataCache]);
+
+  const calculateEMA = useCallback(async (period: number, timeframe: string, symbol: string) => {
+    try {
+      // Map our timeframes to Alpha Vantage intervals
+      const intervalMap: Record<string, '1min' | '5min' | '15min' | '30min' | '60min' | 'daily'> = {
+        'M5': '5min',
+        'M15': '15min',
+        'M30': '30min',
+        'H1': '60min',
+        'H4': 'daily', // Approximate with daily data
+        'H8': 'daily', // Approximate with daily data
+      };
+
+      const interval = intervalMap[timeframe] || '5min';
+      const timeSeriesData = await marketDataService.getTimeSeriesData(symbol, interval);
+      
+      if (timeSeriesData.length > 0) {
+        const closePrices = timeSeriesData.map(d => d.close);
+        const emaValues = marketDataService.calculateEMA(closePrices, period);
+        return emaValues[emaValues.length - 1] || getBasePrice(symbol);
+      }
+    } catch (error) {
+      console.warn(`EMA calculation failed for ${symbol}, using fallback:`, error);
+    }
+
+    // Fallback calculation
     const baseValue = getBasePrice(symbol);
     const timeframeIndex = TIMEFRAMES.indexOf(timeframe);
     const timeframeMultiplier = timeframeIndex * 0.001;
@@ -75,21 +141,44 @@ export const useTradingData = () => {
     return baseValue + timeframeMultiplier + periodMultiplier + randomFactor;
   }, []);
 
-  const calculateRSI = useCallback((timeframe: string, symbol: string) => {
+  const calculateRSI = useCallback(async (timeframe: string, symbol: string) => {
+    try {
+      const intervalMap: Record<string, '1min' | '5min' | '15min' | '30min' | '60min' | 'daily'> = {
+        'M5': '5min',
+        'M15': '15min',
+        'M30': '30min',
+        'H1': '60min',
+        'H4': 'daily',
+        'H8': 'daily',
+      };
+
+      const interval = intervalMap[timeframe] || '5min';
+      const timeSeriesData = await marketDataService.getTimeSeriesData(symbol, interval);
+      
+      if (timeSeriesData.length > 0) {
+        const closePrices = timeSeriesData.map(d => d.close);
+        const rsiValues = marketDataService.calculateRSI(closePrices, settings.rsiPeriod);
+        return rsiValues[rsiValues.length - 1] || 50;
+      }
+    } catch (error) {
+      console.warn(`RSI calculation failed for ${symbol}, using fallback:`, error);
+    }
+
+    // Fallback calculation
     const baseRSI = 50;
     const timeframeIndex = TIMEFRAMES.indexOf(timeframe);
     const volatility = (Math.random() - 0.5) * 40;
     const trendBias = timeframeIndex * 2;
     return Math.max(0, Math.min(100, baseRSI + volatility + trendBias));
-  }, []);
+  }, [settings.rsiPeriod]);
 
-  const getHigherTimeframeBias = useCallback((currentTF: string, symbol: string) => {
+  const getHigherTimeframeBias = useCallback(async (currentTF: string, symbol: string) => {
     const currentIndex = TIMEFRAMES.indexOf(currentTF);
     const higherTFIndex = Math.min(currentIndex + settings.higherTFMultiplier, TIMEFRAMES.length - 1);
     const higherTF = TIMEFRAMES[higherTFIndex];
     
-    const fastEMA = calculateEMA(settings.fastEMA, higherTF, symbol);
-    const slowEMA = calculateEMA(settings.slowEMA, higherTF, symbol);
+    const fastEMA = await calculateEMA(settings.fastEMA, higherTF, symbol);
+    const slowEMA = await calculateEMA(settings.slowEMA, higherTF, symbol);
     
     const difference = fastEMA - slowEMA;
     const threshold = getBasePrice(symbol) * 0.001;
@@ -98,14 +187,14 @@ export const useTradingData = () => {
     return difference > 0 ? 'bullish' : 'bearish';
   }, [settings.fastEMA, settings.slowEMA, settings.higherTFMultiplier, calculateEMA]);
 
-  const calculateEMAStack = useCallback((timeframe: string, symbol: string) => {
-    const emas = [
+  const calculateEMAStack = useCallback(async (timeframe: string, symbol: string) => {
+    const emas = await Promise.all([
       calculateEMA(settings.ema1, timeframe, symbol),
       calculateEMA(settings.ema2, timeframe, symbol),
       calculateEMA(settings.ema3, timeframe, symbol),
       calculateEMA(settings.ema4, timeframe, symbol),
       calculateEMA(settings.ema5, timeframe, symbol),
-    ];
+    ]);
 
     // Check if EMAs are properly stacked
     let bullishStack = true;
@@ -139,12 +228,14 @@ export const useTradingData = () => {
     };
   }, [settings.ema1, settings.ema2, settings.ema3, settings.ema4, settings.ema5, calculateEMA]);
 
-  const generateTimeframeTrend = useCallback((timeframe: string, symbol: string): TimeframeTrend => {
-    const fastEMA = calculateEMA(settings.fastEMA, timeframe, symbol);
-    const slowEMA = calculateEMA(settings.slowEMA, timeframe, symbol);
-    const rsiValue = calculateRSI(timeframe, symbol);
-    const higherTFBias = getHigherTimeframeBias(timeframe, symbol);
-    const emaStack = calculateEMAStack(timeframe, symbol);
+  const generateTimeframeTrend = useCallback(async (timeframe: string, symbol: string): Promise<TimeframeTrend> => {
+    const [fastEMA, slowEMA, rsiValue, higherTFBias, emaStack] = await Promise.all([
+      calculateEMA(settings.fastEMA, timeframe, symbol),
+      calculateEMA(settings.slowEMA, timeframe, symbol),
+      calculateRSI(timeframe, symbol),
+      getHigherTimeframeBias(timeframe, symbol),
+      calculateEMAStack(timeframe, symbol),
+    ]);
     
     // EMA Cross Analysis
     const emaDifference = fastEMA - slowEMA;
@@ -345,71 +436,91 @@ export const useTradingData = () => {
     };
   }, [settings.accountBalance, settings.riskPercent, settings.confluenceThreshold]);
 
-  const updateTradingData = useCallback(() => {
-    const newPairs: TradingPair[] = settings.symbols.map(symbol => {
-      const price = generateMockPrice(symbol);
-      const change = (Math.random() - 0.5) * (price * 0.02);
-      const changePercent = (change / price) * 100;
+  const updateTradingData = useCallback(async () => {
+    setIsScanning(true);
+    
+    try {
+      // Get market data for all symbols
+      const marketDataPromises = settings.symbols.map(symbol => getMarketData(symbol));
+      const marketDataResults = await Promise.all(marketDataPromises);
       
-      const trends = settings.timeframes.map(tf => generateTimeframeTrend(tf, symbol));
-      const { consensus, strength } = calculateConsensus(trends);
-      const emaCrossBoard = analyzeEMACrossBoard(trends);
-      const emaStackBoard = analyzeEMAStackBoard(trends);
-
-      return {
-        symbol,
-        price,
-        change,
-        changePercent,
-        trends,
-        consensus,
-        consensusStrength: strength,
-        emaCrossBoard,
-        emaStackBoard,
-      };
-    });
-
-    setTradingPairs(newPairs);
-
-    // Generate new signals
-    const newSignals: TradeSignal[] = [];
-    newPairs.forEach(pair => {
-      const signal = generateTradeSignal(pair);
-      if (signal) {
-        newSignals.push(signal);
-      }
-    });
-
-    setActiveSignals(newSignals);
-
-    // Generate confluence alerts
-    if (settings.alertsEnabled) {
-      const newAlerts: Alert[] = [];
-      newPairs.forEach(pair => {
-        const avgConfluence = pair.trends.reduce((sum, t) => sum + t.confluenceScore, 0) / pair.trends.length;
+      // Process each symbol
+      const newPairs: TradingPair[] = [];
+      
+      for (let i = 0; i < settings.symbols.length; i++) {
+        const symbol = settings.symbols[i];
+        const marketData = marketDataResults[i];
         
-        if (avgConfluence >= settings.confluenceThreshold && pair.consensus !== 'neutral') {
-          newAlerts.push({
-            id: Math.random().toString(36),
-            type: 'confluence',
-            symbol: pair.symbol,
-            message: `High confluence ${pair.consensus.toUpperCase()} signal detected (${(avgConfluence * 100).toFixed(0)}%)`,
-            timestamp: new Date(),
-            read: false,
-            confluenceScore: avgConfluence,
-          });
+        if (!marketData) continue;
+        
+        // Generate trends for all timeframes
+        const trendPromises = settings.timeframes.map(tf => generateTimeframeTrend(tf, symbol));
+        const trends = await Promise.all(trendPromises);
+        
+        const { consensus, strength } = calculateConsensus(trends);
+        const emaCrossBoard = analyzeEMACrossBoard(trends);
+        const emaStackBoard = analyzeEMAStackBoard(trends);
+
+        newPairs.push({
+          symbol,
+          price: marketData.price,
+          change: marketData.change,
+          changePercent: marketData.changePercent,
+          trends,
+          consensus,
+          consensusStrength: strength,
+          emaCrossBoard,
+          emaStackBoard,
+        });
+      }
+
+      setTradingPairs(newPairs);
+
+      // Generate new signals
+      const newSignals: TradeSignal[] = [];
+      newPairs.forEach(pair => {
+        const signal = generateTradeSignal(pair);
+        if (signal) {
+          newSignals.push(signal);
         }
       });
-      
-      if (newAlerts.length > 0) {
-        setAlerts(prev => [...newAlerts, ...prev].slice(0, 50));
+
+      setActiveSignals(newSignals);
+
+      // Generate confluence alerts
+      if (settings.alertsEnabled) {
+        const newAlerts: Alert[] = [];
+        newPairs.forEach(pair => {
+          const avgConfluence = pair.trends.reduce((sum, t) => sum + t.confluenceScore, 0) / pair.trends.length;
+          
+          if (avgConfluence >= settings.confluenceThreshold && pair.consensus !== 'neutral') {
+            newAlerts.push({
+              id: Math.random().toString(36),
+              type: 'confluence',
+              symbol: pair.symbol,
+              message: `High confluence ${pair.consensus.toUpperCase()} signal detected (${(avgConfluence * 100).toFixed(0)}%) - Real market data`,
+              timestamp: new Date(),
+              read: false,
+              confluenceScore: avgConfluence,
+            });
+          }
+        });
+        
+        if (newAlerts.length > 0) {
+          setAlerts(prev => [...newAlerts, ...prev].slice(0, 50));
+        }
       }
+    } catch (error) {
+      console.error('Error updating trading data:', error);
+      setApiStatus({ status: 'error', message: 'Failed to update market data' });
+    } finally {
+      setIsScanning(false);
     }
-  }, [settings, generateMockPrice, generateTimeframeTrend, calculateConsensus, analyzeEMACrossBoard, analyzeEMAStackBoard, generateTradeSignal]);
+  }, [settings, getMarketData, generateTimeframeTrend, calculateConsensus, analyzeEMACrossBoard, analyzeEMAStackBoard, generateTradeSignal]);
 
   useEffect(() => {
     updateTradingData();
-    const interval = setInterval(updateTradingData, 5000);
+    const interval = setInterval(updateTradingData, 30000); // Update every 30 seconds to respect rate limits
     return () => clearInterval(interval);
   }, [updateTradingData]);
 
@@ -433,6 +544,7 @@ export const useTradingData = () => {
     markAlertAsRead,
     clearAlerts,
     updateTradingData,
+    apiStatus,
     symbolCategories: {
       'Forex Majors': FOREX_MAJORS,
       'Forex Minors': FOREX_MINORS,

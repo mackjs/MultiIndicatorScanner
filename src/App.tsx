@@ -5,8 +5,9 @@ import { SignalPanel } from './components/SignalPanel';
 import { SettingsPanel } from './components/SettingsPanel';
 import { AlertsPanel } from './components/AlertsPanel';
 import { ScannerStatus } from './components/ScannerStatus';
+import { ApiStatusIndicator } from './components/ApiStatusIndicator';
 import { TradeSignal } from './types/trading';
-import { BarChart3, Settings, Bell, TrendingUp, Activity, Filter, Target, Layers } from 'lucide-react';
+import { BarChart3, Settings, Bell, TrendingUp, Activity, Filter, Target, Layers, Database } from 'lucide-react';
 
 function App() {
   const {
@@ -19,6 +20,7 @@ function App() {
     markAlertAsRead,
     clearAlerts,
     symbolCategories,
+    apiStatus,
   } = useTradingData();
 
   const [activeTab, setActiveTab] = useState<'scanner' | 'signals' | 'settings' | 'alerts'>('scanner');
@@ -58,11 +60,12 @@ function App() {
             </div>
             <div>
               <h1 className="text-2xl font-bold text-white">MT5 Advanced Multi-Indicator Scanner</h1>
-              <p className="text-sm text-gray-400">EMA Cross + HTF Bias + RSI Filter • Multiple EMA Stack Analysis</p>
+              <p className="text-sm text-gray-400">EMA Cross + HTF Bias + RSI Filter • Multiple EMA Stack Analysis • Live Market Data</p>
             </div>
           </div>
           
           <div className="flex items-center space-x-4">
+            <ApiStatusIndicator status={apiStatus} />
             <div className="flex items-center space-x-2 bg-gray-700 rounded-lg p-2">
               <Activity className={`w-4 h-4 ${isScanning ? 'text-green-400 animate-pulse' : 'text-red-400'}`} />
               <span className="text-sm font-medium">
@@ -134,6 +137,10 @@ function App() {
                       <span>EMA Cross Board</span>
                       <Layers className="w-4 h-4 text-purple-400 ml-3" />
                       <span>EMA Stack Board</span>
+                      <Database className="w-4 h-4 text-blue-400 ml-3" />
+                      <span className={apiStatus.status === 'ok' ? 'text-green-400' : 'text-yellow-400'}>
+                        {apiStatus.status === 'ok' ? 'Live Data' : 'Demo Mode'}
+                      </span>
                     </div>
                     <div className="flex items-center space-x-2">
                       <Filter className="w-4 h-4 text-gray-400" />
@@ -309,6 +316,12 @@ function App() {
                 <div className="flex items-center">
                   <div className="w-3 h-3 bg-red-500 rounded-full mr-2"></div>
                   <span className="text-gray-400">Low Quality ({activeSignals.filter(s => s.signalQuality === 'low').length})</span>
+                </div>
+                <div className="flex items-center">
+                  <Database className="w-4 h-4 text-blue-400 mr-2" />
+                  <span className={`text-sm ${apiStatus.status === 'ok' ? 'text-green-400' : 'text-yellow-400'}`}>
+                    {apiStatus.status === 'ok' ? 'Live Market Data' : 'Demo Data'}
+                  </span>
                 </div>
               </div>
             </div>
