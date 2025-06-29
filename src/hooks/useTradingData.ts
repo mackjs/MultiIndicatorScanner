@@ -13,7 +13,7 @@ const CRYPTO_MAJORS = ['BTCUSD', 'ETHUSD', 'LTCUSD', 'XRPUSD', 'ADAUSD', 'DOTUSD
 
 const TIMEFRAMES = ['M5', 'M15', 'M30', 'H1', 'H4', 'H8'];
 
-// Fallback to mock data for symbols not supported by Alpha Vantage
+// Fallback to mock data for symbols not supported by APIs
 const getBasePrice = (symbol: string): number => {
   if (symbol.startsWith('XAU')) return 2000 + (Math.random() - 0.5) * 200;
   if (symbol.startsWith('XAG')) return 25 + (Math.random() - 0.5) * 5;
@@ -67,14 +67,40 @@ export const useTradingData = () => {
     status: 'checking',
     message: 'Checking API connection...'
   });
+  const [dataProvider, setDataProvider] = useState<'alpha-vantage' | 'twelve-data' | 'demo'>('demo');
 
-  // Check API status on mount
+  // Check API status on mount and when provider changes
   useEffect(() => {
     const checkApi = async () => {
+      setApiStatus({ status: 'checking', message: 'Connecting to data provider...' });
       const status = await marketDataService.checkApiStatus();
       setApiStatus(status);
     };
     checkApi();
+  }, [dataProvider]);
+
+  const handleProviderChange = useCallback((provider: 'alpha-vantage' | 'twelve-data' | 'demo') => {
+    setDataProvider(provider);
+    marketDataService.setProvider(provider);
+    
+    // Clear cache when switching providers
+    setMarketDataCache(new Map());
+    
+    // Add alert about provider change
+    const providerNames = {
+      'alpha-vantage': 'Alpha Vantage',
+      'twelve-data': 'Twelve Data',
+      'demo': 'Demo Mode'
+    };
+    
+    setAlerts(prev => [{
+      id: Math.random().toString(36),
+      type: 'consensus',
+      symbol: 'SYSTEM',
+      message: `Switched to ${providerNames[provider]} data source`,
+      timestamp: new Date(),
+      read: false,
+    }, ...prev].slice(0, 50));
   }, []);
 
   const getMarketData = useCallback(async (symbol: string): Promise<MarketDataPoint> => {
@@ -92,7 +118,7 @@ export const useTradingData = () => {
         return realData;
       }
     } catch (error) {
-      console.warn(`Failed to fetch real data for ${symbol}, using mock data:`, error);
+      console.warn(`Failed to fetch data for ${symbol}, using fallback:`, error);
     }
 
     // Fallback to mock data
@@ -110,8 +136,8 @@ export const useTradingData = () => {
 
   const calculateEMA = useCallback(async (period: number, timeframe: string, symbol: string) => {
     try {
-      // Map our timeframes to Alpha Vantage intervals
-      const intervalMap: Record<string, '1min' | '5min' | '15min' | '30min' | '60min' | 'daily'> = {
+      // Map our timeframes to API intervals
+      const intervalMap: Record<string, string> = {
         'M5': '5min',
         'M15': '15min',
         'M30': '30min',
@@ -143,7 +169,7 @@ export const useTradingData = () => {
 
   const calculateRSI = useCallback(async (timeframe: string, symbol: string) => {
     try {
-      const intervalMap: Record<string, '1min' | '5min' | '15min' | '30min' | '60min' | 'daily'> = {
+      const intervalMap: Record<string, string> = {
         'M5': '5min',
         'M15': '15min',
         'M30': '30min',
@@ -494,11 +520,14 @@ export const useTradingData = () => {
           const avgConfluence = pair.trends.reduce((sum, t) => sum + t.confluenceScore, 0) / pair.trends.length;
           
           if (avgConfluence >= settings.confluenceThreshold && pair.consensus !== 'neutral') {
+            const dataSourceName = dataProvider === 'demo' ? 'Demo' : 
+                                  dataProvider === 'twelve-data' ? 'Twelve Data' : 'Alpha Vantage';
+            
             newAlerts.push({
               id: Math.random().toString(36),
               type: 'confluence',
               symbol: pair.symbol,
-              message: `High confluence ${pair.consensus.toUpperCase()} signal detected (${(avgConfluence * 100).toFixed(0)}%) - Real market data`,
+              message: `High confluence ${pair.consensus.toUpperCase()} signal detected (${(avgConfluence * 100).toFixed(0)}%) - ${dataSourceName} data`,
               timestamp: new Date(),
               read: false,
               confluenceScore: avgConfluence,
@@ -516,11 +545,11 @@ export const useTradingData = () => {
     } finally {
       setIsScanning(false);
     }
-  }, [settings, getMarketData, generateTimeframeTrend, calculateConsensus, analyzeEMACrossBoard, analyzeEMAStackBoard, generateTradeSignal]);
+  }, [settings, getMarketData, generateTimeframeTrend, calculateConsensus, analyzeEMACrossBoard, analyzeEMAStackBoard, generateTradeSignal, dataProvider]);
 
   useEffect(() => {
     updateTradingData();
-    const interval = setInterval(updateTradingData, 30000); // Update every 30 seconds to respect rate limits
+    const interval = setInterval(updateTradingData, 30000); // Update every 30 seconds
     return () => clearInterval(interval);
   }, [updateTradingData]);
 
@@ -545,6 +574,8 @@ export const useTradingData = () => {
     clearAlerts,
     updateTradingData,
     apiStatus,
+    dataProvider,
+    onProviderChange: handleProviderChange,
     symbolCategories: {
       'Forex Majors': FOREX_MAJORS,
       'Forex Minors': FOREX_MINORS,

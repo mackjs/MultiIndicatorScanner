@@ -21,6 +21,8 @@ function App() {
     clearAlerts,
     symbolCategories,
     apiStatus,
+    dataProvider,
+    onProviderChange,
   } = useTradingData();
 
   const [activeTab, setActiveTab] = useState<'scanner' | 'signals' | 'settings' | 'alerts'>('scanner');
@@ -29,7 +31,9 @@ function App() {
 
   const handleExecuteTrade = (signal: TradeSignal) => {
     console.log('Executing trade:', signal);
-    alert(`${signal.signalQuality.toUpperCase()} QUALITY Trade executed for ${signal.symbol}: ${signal.direction.toUpperCase()} at ${signal.entry.toFixed(5)} (${(signal.confluenceScore * 100).toFixed(0)}% confluence)`);
+    const dataSourceName = dataProvider === 'demo' ? 'Demo' : 
+                           dataProvider === 'twelve-data' ? 'Twelve Data' : 'Alpha Vantage';
+    alert(`${signal.signalQuality.toUpperCase()} QUALITY Trade executed for ${signal.symbol}: ${signal.direction.toUpperCase()} at ${signal.entry.toFixed(5)} (${(signal.confluenceScore * 100).toFixed(0)}% confluence) - ${dataSourceName} data`);
   };
 
   const unreadAlertsCount = alerts.filter(alert => !alert.read).length;
@@ -49,6 +53,19 @@ function App() {
     return categorySymbols.some(symbol => tradingPairs.some(pair => pair.symbol === symbol));
   })];
 
+  const getDataSourceInfo = () => {
+    switch (dataProvider) {
+      case 'twelve-data':
+        return { name: 'Twelve Data', color: 'text-green-400' };
+      case 'alpha-vantage':
+        return { name: 'Alpha Vantage', color: 'text-blue-400' };
+      default:
+        return { name: 'Demo Mode', color: 'text-yellow-400' };
+    }
+  };
+
+  const dataSourceInfo = getDataSourceInfo();
+
   return (
     <div className="min-h-screen bg-gray-900 text-white">
       {/* Header */}
@@ -65,6 +82,18 @@ function App() {
           </div>
           
           <div className="flex items-center space-x-4">
+            <div className="flex items-center space-x-2 bg-gray-700 rounded-lg p-2">
+              <Database className={`w-4 h-4 ${dataSourceInfo.color}`} />
+              <div className="text-xs">
+                <div className={`font-medium ${dataSourceInfo.color}`}>
+                  {dataSourceInfo.name}
+                </div>
+                <div className="text-gray-400">
+                  {apiStatus.status === 'ok' ? 'Connected' : 
+                   apiStatus.status === 'checking' ? 'Connecting...' : 'Error'}
+                </div>
+              </div>
+            </div>
             <ApiStatusIndicator status={apiStatus} />
             <div className="flex items-center space-x-2 bg-gray-700 rounded-lg p-2">
               <Activity className={`w-4 h-4 ${isScanning ? 'text-green-400 animate-pulse' : 'text-red-400'}`} />
@@ -137,9 +166,9 @@ function App() {
                       <span>EMA Cross Board</span>
                       <Layers className="w-4 h-4 text-purple-400 ml-3" />
                       <span>EMA Stack Board</span>
-                      <Database className="w-4 h-4 text-blue-400 ml-3" />
-                      <span className={apiStatus.status === 'ok' ? 'text-green-400' : 'text-yellow-400'}>
-                        {apiStatus.status === 'ok' ? 'Live Data' : 'Demo Mode'}
+                      <Database className={`w-4 h-4 ${dataSourceInfo.color} ml-3`} />
+                      <span className={dataSourceInfo.color}>
+                        {dataSourceInfo.name}
                       </span>
                     </div>
                     <div className="flex items-center space-x-2">
@@ -318,9 +347,9 @@ function App() {
                   <span className="text-gray-400">Low Quality ({activeSignals.filter(s => s.signalQuality === 'low').length})</span>
                 </div>
                 <div className="flex items-center">
-                  <Database className="w-4 h-4 text-blue-400 mr-2" />
-                  <span className={`text-sm ${apiStatus.status === 'ok' ? 'text-green-400' : 'text-yellow-400'}`}>
-                    {apiStatus.status === 'ok' ? 'Live Market Data' : 'Demo Data'}
+                  <Database className={`w-4 h-4 ${dataSourceInfo.color} mr-2`} />
+                  <span className={`text-sm ${dataSourceInfo.color}`}>
+                    {dataSourceInfo.name}
                   </span>
                 </div>
               </div>
@@ -339,6 +368,9 @@ function App() {
               onSettingsChange={setSettings}
               onSave={() => alert('Advanced settings saved successfully!')}
               symbolCategories={symbolCategories}
+              dataProvider={dataProvider}
+              onProviderChange={onProviderChange}
+              apiStatus={apiStatus}
             />
           </div>
         )}

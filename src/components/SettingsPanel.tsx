@@ -1,19 +1,26 @@
 import React from 'react';
 import { ScannerSettings } from '../types/trading';
-import { Settings, Save, ChevronDown, ChevronUp, Target, Layers, BarChart3, TrendingUp } from 'lucide-react';
+import { Settings, Save, ChevronDown, ChevronUp, Target, Layers, BarChart3, Database } from 'lucide-react';
+import { DataSourceSwitcher } from './DataSourceSwitcher';
 
 interface SettingsPanelProps {
   settings: ScannerSettings;
   onSettingsChange: (settings: ScannerSettings) => void;
   onSave?: () => void;
   symbolCategories?: Record<string, string[]>;
+  dataProvider?: 'alpha-vantage' | 'twelve-data' | 'demo';
+  onProviderChange?: (provider: 'alpha-vantage' | 'twelve-data' | 'demo') => void;
+  apiStatus?: { status: 'ok' | 'error' | 'checking'; message: string };
 }
 
 export const SettingsPanel: React.FC<SettingsPanelProps> = ({ 
   settings, 
   onSettingsChange, 
   onSave,
-  symbolCategories = {}
+  symbolCategories = {},
+  dataProvider = 'demo',
+  onProviderChange,
+  apiStatus = { status: 'checking', message: 'Checking...' }
 }) => {
   const [expandedCategories, setExpandedCategories] = React.useState<Record<string, boolean>>({
     'Forex Majors': true,
@@ -50,6 +57,15 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       </div>
 
       <div className="space-y-6">
+        {/* Data Source Configuration */}
+        {onProviderChange && (
+          <DataSourceSwitcher
+            currentProvider={dataProvider}
+            onProviderChange={onProviderChange}
+            apiStatus={apiStatus}
+          />
+        )}
+
         {/* Analysis Board Selection */}
         <div className="bg-gray-700 rounded-lg p-4">
           <h3 className="text-lg font-semibold text-white mb-4 flex items-center">

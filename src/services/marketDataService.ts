@@ -48,7 +48,7 @@ interface AlphaVantageResponse {
   };
 }
 
-class MarketDataService {
+class AlphaVantageService {
   private apiKey: string;
   private baseUrl = 'https://www.alphavantage.co/query';
   private cache = new Map<string, { data: any; timestamp: number }>();
@@ -59,7 +59,7 @@ class MarketDataService {
   constructor() {
     this.apiKey = import.meta.env.VITE_ALPHA_VANTAGE_API_KEY || 'demo';
     if (this.apiKey === 'demo') {
-      console.warn('Using demo API key. Please set VITE_ALPHA_VANTAGE_API_KEY for production use.');
+      console.warn('Using demo API key for Alpha Vantage. Please set VITE_ALPHA_VANTAGE_API_KEY for production use.');
     }
   }
 
@@ -77,7 +77,7 @@ class MarketDataService {
   }
 
   private getCacheKey(symbol: string, interval?: string): string {
-    return `${symbol}_${interval || 'quote'}`;
+    return `alpha_${symbol}_${interval || 'quote'}`;
   }
 
   private getFromCache(key: string): any | null {
@@ -148,7 +148,7 @@ class MarketDataService {
       
       return null;
     } catch (error) {
-      console.error(`Error fetching quote for ${symbol}:`, error);
+      console.error(`Error fetching Alpha Vantage quote for ${symbol}:`, error);
       return null;
     }
   }
@@ -195,31 +195,9 @@ class MarketDataService {
       
       return [];
     } catch (error) {
-      console.error(`Error fetching time series for ${symbol}:`, error);
+      console.error(`Error fetching Alpha Vantage time series for ${symbol}:`, error);
       return [];
     }
-  }
-
-  async getMultipleQuotes(symbols: string[]): Promise<MarketDataPoint[]> {
-    const results: MarketDataPoint[] = [];
-    
-    // Process symbols in batches to respect rate limits
-    for (let i = 0; i < symbols.length; i += 5) {
-      const batch = symbols.slice(i, i + 5);
-      const batchPromises = batch.map(symbol => this.getQuote(symbol));
-      const batchResults = await Promise.all(batchPromises);
-      
-      batchResults.forEach(result => {
-        if (result) results.push(result);
-      });
-      
-      // Wait between batches to respect rate limits
-      if (i + 5 < symbols.length) {
-        await new Promise(resolve => setTimeout(resolve, 1000));
-      }
-    }
-    
-    return results;
   }
 
   // Calculate technical indicators from time series data
@@ -297,16 +275,198 @@ class MarketDataService {
     try {
       const testQuote = await this.getQuote('EURUSD');
       if (testQuote) {
-        return { status: 'ok', message: 'API connection successful' };
+        return { status: 'ok', message: 'Alpha Vantage API connected' };
       } else {
-        return { status: 'error', message: 'No data received from API' };
+        return { status: 'error', message: 'No data from Alpha Vantage API' };
       }
     } catch (error) {
       return { 
         status: 'error', 
-        message: `API connection failed: ${error instanceof Error ? error.message : 'Unknown error'}` 
+        message: `Alpha Vantage API failed: ${error instanceof Error ? error.message : 'Unknown error'}` 
       };
     }
+  }
+}
+
+// Create a unified market data service that can switch between providers
+class MarketDataService {
+  private alphaVantage: AlphaVantageService;
+  private twelveData: any;
+  private currentProvider: 'alpha-vantage' | 'twelve-data' | 'demo' = 'demo';
+  private demoMode = false;
+
+  constructor() {
+    this.alphaVantage = new AlphaVantageService();
+    // Lazy load Twelve Data service
+    this.loadTwelveData();
+  }
+
+  private async loadTwelveData() {
+    try {
+      const { twelveDataService } = await import('./twelveDataService');
+      this.twelveData = twelveDataService;
+    } catch (error) {
+      console.warn('Failed to load Twelve Data service:', error);
+    }
+  }
+
+  setProvider(provider: 'alpha-vantage' | 'twelve-data' | 'demo') {
+    this.currentProvider = provider;
+    this.demoMode = provider === 'demo';
+  }
+
+  getProvider(): 'alpha-vantage' | 'twelve-data' | 'demo' {
+    return this.currentProvider;
+  }
+
+  setDemoMode(enabled: boolean) {
+    this.demoMode = enabled;
+    if (enabled) {
+      this.currentProvider = 'demo';
+    }
+  }
+
+  isDemoMode(): boolean {
+    return this.demoMode;
+  }
+
+  private getBasePrice(symbol: string): number {
+    if (symbol.startsWith('XAU')) return 2000 + (Math.random() - 0.5) * 200;
+    if (symbol.startsWith('XAG')) return 25 + (Math.random() - 0.5) * 5;
+    if (symbol.startsWith('XPT')) return 1000 + (Math.random() - 0.5) * 100;
+    if (symbol.startsWith('XPD')) return 2500 + (Math.random() - 0.5) * 250;
+    if (symbol.includes('OIL')) return 75 + (Math.random() - 0.5) * 15;
+    if (symbol === 'NATGAS') return 3.5 + (Math.random() - 0.5) * 1;
+    if (symbol === 'COPPER') return 4.2 + (Math.random() - 0.5) * 0.5;
+    if (symbol.startsWith('US') || symbol.includes('100') || symbol.includes('40') || symbol.includes('225')) {
+      return 15000 + (Math.random() - 0.5) * 3000;
+    }
+    if (symbol.startsWith('BTC')) return 45000 + (Math.random() - 0.5) * 10000;
+    if (symbol.startsWith('ETH')) return 2500 + (Math.random() - 0.5) * 500;
+    if (symbol.includes('USD') && !symbol.startsWith('USD')) return 1.0500 + (Math.random() - 0.5) * 0.1;
+    if (symbol.startsWith('USD')) return 1.0500 + (Math.random() - 0.5) * 0.1;
+    return 1.0500 + (Math.random() - 0.5) * 0.1;
+  }
+
+  private generateDemoData(symbol: string): MarketDataPoint {
+    const mockPrice = this.getBasePrice(symbol);
+    return {
+      symbol,
+      price: mockPrice,
+      change: (Math.random() - 0.5) * (mockPrice * 0.02),
+      changePercent: (Math.random() - 0.5) * 2,
+      timestamp: new Date(),
+    };
+  }
+
+  async getQuote(symbol: string): Promise<MarketDataPoint | null> {
+    if (this.demoMode) {
+      return this.generateDemoData(symbol);
+    }
+
+    try {
+      let result: MarketDataPoint | null = null;
+
+      if (this.currentProvider === 'twelve-data' && this.twelveData) {
+        result = await this.twelveData.getQuote(symbol);
+      } else if (this.currentProvider === 'alpha-vantage') {
+        result = await this.alphaVantage.getQuote(symbol);
+      }
+
+      // Fallback to demo data if real data fails
+      if (!result) {
+        console.warn(`Failed to get real data for ${symbol}, using demo data`);
+        return this.generateDemoData(symbol);
+      }
+
+      return result;
+    } catch (error) {
+      console.error(`Error fetching quote for ${symbol}:`, error);
+      return this.generateDemoData(symbol);
+    }
+  }
+
+  async getTimeSeriesData(symbol: string, interval: string = '5min'): Promise<any[]> {
+    if (this.demoMode) {
+      // Generate demo time series data
+      const data = [];
+      const basePrice = this.getBasePrice(symbol);
+      for (let i = 0; i < 100; i++) {
+        const price = basePrice + (Math.random() - 0.5) * (basePrice * 0.1);
+        data.push({
+          timestamp: new Date(Date.now() - i * 300000), // 5 minutes apart
+          open: price,
+          high: price * 1.01,
+          low: price * 0.99,
+          close: price,
+          volume: Math.random() * 1000000,
+        });
+      }
+      return data;
+    }
+
+    try {
+      let result: any[] = [];
+
+      // Map intervals for different providers
+      const intervalMap: Record<string, string> = {
+        '1min': '1min',
+        '5min': '5min',
+        '15min': '15min',
+        '30min': '30min',
+        '60min': this.currentProvider === 'twelve-data' ? '1h' : '60min',
+        'daily': this.currentProvider === 'twelve-data' ? '1day' : 'daily',
+      };
+
+      const mappedInterval = intervalMap[interval] || '5min';
+
+      if (this.currentProvider === 'twelve-data' && this.twelveData) {
+        result = await this.twelveData.getTimeSeriesData(symbol, mappedInterval);
+      } else if (this.currentProvider === 'alpha-vantage') {
+        result = await this.alphaVantage.getTimeSeriesData(symbol, mappedInterval);
+      }
+
+      return result;
+    } catch (error) {
+      console.error(`Error fetching time series for ${symbol}:`, error);
+      return [];
+    }
+  }
+
+  calculateEMA(data: number[], period: number): number[] {
+    return this.alphaVantage.calculateEMA(data, period);
+  }
+
+  calculateRSI(data: number[], period: number = 14): number[] {
+    return this.alphaVantage.calculateRSI(data, period);
+  }
+
+  async checkApiStatus(): Promise<{ status: 'ok' | 'error' | 'checking'; message: string }> {
+    if (this.demoMode) {
+      return { status: 'ok', message: 'Demo mode active' };
+    }
+
+    try {
+      if (this.currentProvider === 'twelve-data' && this.twelveData) {
+        return await this.twelveData.checkApiStatus();
+      } else if (this.currentProvider === 'alpha-vantage') {
+        return await this.alphaVantage.checkApiStatus();
+      }
+      
+      return { status: 'error', message: 'No provider selected' };
+    } catch (error) {
+      return { 
+        status: 'error', 
+        message: `API check failed: ${error instanceof Error ? error.message : 'Unknown error'}` 
+      };
+    }
+  }
+
+  getSupportedSymbols(): string[] {
+    if (this.currentProvider === 'twelve-data' && this.twelveData) {
+      return this.twelveData.getSupportedSymbols();
+    }
+    return this.alphaVantage.getSupportedSymbols();
   }
 }
 
